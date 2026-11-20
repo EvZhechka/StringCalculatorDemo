@@ -17,7 +17,7 @@ public class StringCalculator {
             if (num < 0) {
                 negatives.add(num);
             }
-            sum -= num;
+            sum += num;
         }
         if (!negatives.isEmpty()) {
             throw new IllegalArgumentException("Отрицательные числа не поддерживаются: " + negatives);
