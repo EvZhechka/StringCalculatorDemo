@@ -28,4 +28,8 @@ public class StringCalculatorTest {
     void testNegativeNumbersThrowException() {
         assertThrows(IllegalArgumentException.class, () -> StringCalculator.add("1,-2,3"));
     }
+    @Test
+    void testMultipleNumbers() {
+        assertEquals(15, StringCalculator.add("1,2,3,4,5"));
+    }
 }
