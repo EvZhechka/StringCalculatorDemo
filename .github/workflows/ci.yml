@@ -1,0 +1,125 @@
+name: Java CI with Maven
+
+# Триггеры: прямые отправки и pull request в main, а также ручной запуск.
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+# Минимальные права: workflow читает код и публикует только артефакты.
+permissions:
+  contents: read
+  actions: write
+
+# При получении в ту же ветку нового коммита устаревший запуск отменяется.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Индивидуальное задание № 1: отдельная проверка версий Java и Maven.
+  verify-toolchain:
+    name: Проверка версии Java и Maven
+    runs-on: windows-latest
+    env:
+      EXPECTED_JAVA_MAJOR: '21'
+      MIN_MAVEN_MAJOR: '3'
+      MIN_MAVEN_MINOR: '8'
+    steps:
+      - name: Вывод параметров запуска
+        shell: pwsh
+        run: |
+          Write-Host "Событие: ${{ github.event_name }}"
+          Write-Host "Ветка/ссылка: ${{ github.ref }}"
+
+      - name: Установка JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Проверка версий Java и Maven
+        shell: pwsh
+        run: |
+          # Вывод java/mvn идёт в stderr: не прерываем сценарий при его перехвате.
+          $ErrorActionPreference = 'Continue'
+
+          $javaOutput = (& java -version 2>&1) -join "`n"
+          $mavenOutput = (& mvn -version 2>&1) -join "`n"
+          Write-Host $javaOutput
+          Write-Host $mavenOutput
+
+          if ($javaOutput -notmatch 'version\s+"?(\d+)(?:\.(\d+))?') {
+            throw "Не удалось определить версию Java из вывода: $javaOutput"
+          }
+          $javaMajor = [int]$Matches[1]
+          $expectedJava = [int]$env:EXPECTED_JAVA_MAJOR
+          Write-Host "Java major: $javaMajor (требуется: $expectedJava)"
+          if ($javaMajor -ne $expectedJava) {
+            throw "Требуется Java $expectedJava, обнаружена Java $javaMajor"
+          }
+
+          if ($mavenOutput -notmatch 'Apache Maven\s+(\d+)\.(\d+)') {
+            throw "Не удалось определить версию Maven из вывода: $mavenOutput"
+          }
+          $mavenMajor = [int]$Matches[1]
+          $mavenMinor = [int]$Matches[2]
+          $minMajor = [int]$env:MIN_MAVEN_MAJOR
+          $minMinor = [int]$env:MIN_MAVEN_MINOR
+          Write-Host "Maven: $mavenMajor.$mavenMinor (минимум: $minMajor.$minMinor)"
+          if ($mavenMajor -lt $minMajor -or
+              ($mavenMajor -eq $minMajor -and $mavenMinor -lt $minMinor)) {
+            throw "Требуется Maven $minMajor.$minMinor или новее, обнаружен $mavenMajor.$mavenMinor"
+          }
+
+          Write-Host "ПРОВЕРКА ИНСТРУМЕНТОВ: УСПЕШНО"
+
+  # Основная сборка: запускается только после успешной проверки инструментов.
+  build:
+    name: Сборка, тесты и артефакты
+    needs: verify-toolchain
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Клонирование репозитория
+        uses: actions/checkout@v4
+
+      - name: Установка JDK 21 и кеширование Maven
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Сборка и верификация (Surefire + JaCoCo)
+        shell: pwsh
+        run: mvn -B -ntp clean verify
+
+      - name: Публикация отчётов Surefire
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Публикация HTML-отчёта JaCoCo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Публикация JAR только при успешной сборке
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: string-calculator-jar
+          path: target/StringCalculatorDemo-1.0.0.jar
+          if-no-files-found: error
+          retention-days: 7
